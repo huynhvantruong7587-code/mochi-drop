@@ -1,0 +1,374 @@
+"use strict";
+
+const width = 9;
+const height = 16;
+const lockDelay = 360;
+const shapes = [
+  { color: "vanilla", matrix: ["110", "100", "000"] },
+  { color: "berry", matrix: ["010", "111", "010"] },
+  { color: "peach", matrix: ["001", "111", "000"] },
+  { color: "mint-tile", matrix: ["110", "011", "000"] },
+  { color: "honey-tile", matrix: ["11", "11"] },
+  { color: "rose", matrix: ["010", "111", "000"] },
+  { color: "blue", matrix: ["0000", "1111", "0000", "0000"] },
+].map(({ color, matrix }) => ({ color, matrix: matrix.map(row => Array.from(row, Number)) }));
+
+const byId = id => document.getElementById(id);
+const board = byId("board");
+const preview = byId("next");
+const overlay = byId("overlay");
+const start = byId("start");
+const again = byId("again");
+const pause = byId("pause");
+const bonus = byId("bonus");
+const mascot = document.querySelector(".mascot");
+const moveButtons = [...document.querySelectorAll("[data-move]")];
+
+function createCells(container, count) {
+  return Array.from({ length: count }, () => {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    container.append(cell);
+    return cell;
+  });
+}
+
+function emptyRow() {
+  return Array(width).fill(null);
+}
+
+function occupied(matrix) {
+  return matrix.flatMap((row, y) => row.flatMap((filled, x) => filled ? [{ x, y }] : []));
+}
+
+function rotated(matrix) {
+  return matrix[0].map((_, x) => matrix.map(row => row[x]).reverse());
+}
+
+const cells = createCells(board, width * height);
+const nextCells = createCells(preview, 15);
+const held = new Map();
+let grid = Array.from({ length: height }, emptyRow);
+let mode = "ready";
+let active = null;
+let next = shapes[0];
+let bag = [];
+let score = 0;
+let lines = 0;
+let combo = 0;
+let best = 0;
+let falling = 0;
+let grounded = 0;
+let resets = 0;
+let clearing = [];
+let clearTime = 0;
+let lastFrame = performance.now();
+
+try { best = Number(localStorage.getItem("mochi-best")) || 0; } catch {}
+
+function drawNext() {
+  const points = occupied(next.matrix);
+  const minX = Math.min(...points.map(point => point.x));
+  const maxX = Math.max(...points.map(point => point.x));
+  const minY = Math.min(...points.map(point => point.y));
+  const maxY = Math.max(...points.map(point => point.y));
+  const left = Math.floor((4 - maxX + minX) / 2);
+  const top = Math.floor((2 - maxY + minY) / 2);
+  for (const cell of nextCells) cell.className = "cell";
+  for (const { x, y } of points) {
+    nextCells[(y - minY + top) * 5 + x - minX + left].className = `cell tile ${next.color}`;
+  }
+}
+
+function draw() {
+  grid.forEach((row, y) => row.forEach((color, x) => {
+    cells[y * width + x].className = color
+      ? `cell tile ${color}${clearing.includes(y) ? " clearing" : ""}`
+      : "cell";
+  }));
+  if (!active) return;
+  const dropY = landingY();
+  const points = occupied(active.matrix);
+  if (dropY !== active.y) {
+    for (const { x, y } of points) {
+      if (dropY + y >= 0) cells[(dropY + y) * width + active.x + x].className = "cell ghost";
+    }
+  }
+  for (const { x, y } of points) {
+    if (active.y + y >= 0) cells[(active.y + y) * width + active.x + x].className = `cell tile ${active.color}`;
+  }
+}
+
+function drawScore() {
+  byId("score").textContent = score;
+  if (score > best) {
+    best = score;
+    try { localStorage.setItem("mochi-best", String(best)); } catch {}
+  }
+}
+
+function takeShape() {
+  if (!bag.length) {
+    bag = [...shapes];
+    for (let index = bag.length - 1; index > 0; index--) {
+      const other = Math.floor(Math.random() * (index + 1));
+      [bag[index], bag[other]] = [bag[other], bag[index]];
+    }
+  }
+  return bag.pop();
+}
+
+function fits(matrix, left, top) {
+  return occupied(matrix).every(({ x, y }) => {
+    const col = left + x;
+    const row = top + y;
+    return col >= 0 && col < width && row < height && (row < 0 || !grid[row][col]);
+  });
+}
+
+function landingY() {
+  let row = active.y;
+  while (fits(active.matrix, active.x, row + 1)) row++;
+  return row;
+}
+
+function spawn() {
+  const piece = next;
+  active = { ...piece, x: Math.floor((width - piece.matrix.length) / 2), y: 0 };
+  next = takeShape();
+  falling = grounded = resets = 0;
+  drawNext();
+  if (!fits(active.matrix, active.x, active.y)) {
+    active = null;
+    setMode("over");
+  }
+  draw();
+}
+
+function clearHeld() {
+  held.clear();
+  for (const button of moveButtons) button.classList.remove("pressed");
+}
+
+function setMode(value) {
+  mode = value;
+  const playing = value === "playing";
+  overlay.hidden = playing;
+  pause.disabled = !playing && value !== "paused";
+  pause.setAttribute("aria-label", playing ? "暂停" : "继续");
+  pause.title = playing ? "暂停" : "继续";
+  pause.firstElementChild.textContent = value === "paused" ? "▶" : "Ⅱ";
+  for (const button of moveButtons) button.disabled = !playing;
+  clearHeld();
+  if (playing) return;
+
+  const messages = {
+    ready: ["准备好了吗？", "把麻薯排满一行，就能消掉一行。", "开始游戏"],
+    paused: ["歇一小会儿", "回来继续排你的麻薯。", "继续游戏"],
+    over: ["这局结束啦", `得分 ${score} · 最高 ${best}`, "再玩一局"],
+  };
+  const [heading, detail, label] = messages[value];
+  byId("heading").textContent = heading;
+  byId("detail").textContent = detail;
+  start.textContent = label;
+  again.hidden = value !== "paused";
+  if (value !== "ready") start.focus({ preventScroll: true });
+}
+
+function newGame() {
+  grid = Array.from({ length: height }, emptyRow);
+  bag = [];
+  next = takeShape();
+  score = lines = combo = 0;
+  clearing = [];
+  clearTime = 0;
+  bonus.classList.remove("pop");
+  bonus.textContent = "";
+  drawScore();
+  setMode("playing");
+  spawn();
+}
+
+function togglePause() {
+  if (mode === "playing") setMode("paused");
+  else if (mode === "paused") setMode("playing");
+}
+
+function adjust(matrix, left, top) {
+  if (!fits(matrix, left, top)) return false;
+  const wasGrounded = !fits(active.matrix, active.x, active.y + 1);
+  Object.assign(active, { matrix, x: left, y: top });
+  if (wasGrounded && resets < 8) {
+    grounded = 0;
+    resets++;
+  }
+  draw();
+  return true;
+}
+
+function stepDown(manual = false) {
+  if (!fits(active.matrix, active.x, active.y + 1)) return false;
+  active.y++;
+  grounded = 0;
+  if (manual) {
+    score++;
+    falling = 0;
+    drawScore();
+  }
+  draw();
+  return true;
+}
+
+function lock() {
+  const points = occupied(active.matrix);
+  if (points.some(({ y }) => active.y + y < 0)) {
+    active = null;
+    setMode("over");
+    draw();
+    return;
+  }
+  for (const { x, y } of points) grid[active.y + y][active.x + x] = active.color;
+  active = null;
+  clearing = grid.flatMap((row, index) => row.every(Boolean) ? [index] : []);
+  if (!clearing.length) {
+    combo = 0;
+    spawn();
+    return;
+  }
+  clearTime = 145;
+  draw();
+}
+
+function finishClear() {
+  const count = clearing.length;
+  grid = grid.filter((_, index) => !clearing.includes(index));
+  grid.unshift(...Array.from({ length: count }, emptyRow));
+  clearing = [];
+  combo++;
+  score += 100 * count * count + (combo - 1) * 50;
+  lines += count;
+  drawScore();
+  bonus.textContent = combo > 1 ? `${combo} 连消！` : `消除 ${count} 行`;
+  bonus.classList.remove("pop");
+  mascot.classList.remove("celebrate");
+  void bonus.offsetWidth;
+  bonus.classList.add("pop");
+  mascot.classList.add("celebrate");
+  spawn();
+}
+
+function act(action) {
+  if (mode !== "playing" || !active) return;
+  const { matrix, x, y } = active;
+  if (action === "left" || action === "right") {
+    adjust(matrix, x + (action === "left" ? -1 : 1), y);
+  } else if (action === "rotate") {
+    const turned = rotated(matrix);
+    for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [-2, 0], [2, 0], [0, -1], [-1, -1], [1, -1], [0, -2]]) {
+      if (adjust(turned, x + dx, y + dy)) break;
+    }
+  } else if (action === "down") {
+    stepDown(true);
+  } else if (action === "drop") {
+    const row = landingY();
+    score += (row - y) * 2;
+    active.y = row;
+    drawScore();
+    lock();
+  }
+}
+
+const repeatable = new Set(["left", "right", "down"]);
+function press(id, action, button) {
+  if (held.has(id) || mode !== "playing") return;
+  if (button) button.classList.add("pressed");
+  held.set(id, { action, button, nextAt: performance.now() + (action === "down" ? 75 : 155) });
+  act(action);
+}
+
+function release(id) {
+  const entry = held.get(id);
+  if (!entry) return;
+  held.delete(id);
+  if (entry.button && ![...held.values()].some(other => other.button === entry.button)) {
+    entry.button.classList.remove("pressed");
+  }
+}
+
+for (const button of moveButtons) {
+  const action = button.dataset.move;
+  button.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    button.setPointerCapture(event.pointerId);
+    press(event.pointerId, action, button);
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    button.addEventListener(type, event => release(event.pointerId));
+  }
+  button.addEventListener("click", event => { if (event.detail === 0) act(action); });
+  button.addEventListener("contextmenu", event => event.preventDefault());
+}
+
+const bindings = { ArrowLeft: "left", ArrowRight: "right", ArrowDown: "down", ArrowUp: "rotate", Space: "drop" };
+document.addEventListener("keydown", event => {
+  if (event.code === "Escape" || event.code === "KeyP") {
+    if (!event.repeat) togglePause();
+    return;
+  }
+  const action = bindings[event.code];
+  if (mode !== "playing" || !action || (event.code === "Space" && event.target.closest("button"))) return;
+  event.preventDefault();
+  if (!event.repeat) press(event.code, action);
+});
+document.addEventListener("keyup", event => release(event.code));
+window.addEventListener("blur", clearHeld);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && mode === "playing") setMode("paused");
+});
+start.addEventListener("click", () => {
+  if (mode === "paused") togglePause();
+  else newGame();
+});
+again.addEventListener("click", newGame);
+pause.addEventListener("click", togglePause);
+
+function tick(now) {
+  const elapsed = Math.min(now - lastFrame, 40);
+  lastFrame = now;
+  if (mode === "playing") {
+    if (clearing.length) {
+      clearTime -= elapsed;
+      if (clearTime <= 0) finishClear();
+    } else if (active) {
+      const horizontal = [...held.values()].findLast(entry => entry.action === "left" || entry.action === "right");
+      for (const entry of held.values()) {
+        if (!repeatable.has(entry.action) || (entry.action !== "down" && entry !== horizontal) || now < entry.nextAt) continue;
+        act(entry.action);
+        entry.nextAt = now + (entry.action === "down" ? 42 : 54);
+      }
+      falling += elapsed;
+      const interval = Math.max(120, 865 - Math.floor(lines / 5) * 90);
+      if (falling >= interval) {
+        falling = 0;
+        stepDown();
+      }
+      if (!fits(active.matrix, active.x, active.y + 1)) {
+        grounded += elapsed;
+        if (grounded >= lockDelay) lock();
+      } else {
+        grounded = 0;
+      }
+    }
+  }
+  requestAnimationFrame(tick);
+}
+
+const demo = ["p.......b", "ppg...b.b", "vgg.y.brb", "vv.buyrrp"];
+const colors = { p: "peach", b: "berry", g: "mint-tile", v: "vanilla", y: "honey-tile", r: "rose", u: "blue" };
+demo.forEach((row, index) => { grid[height - demo.length + index] = Array.from(row, value => colors[value] ?? null); });
+next = shapes[1];
+active = { ...shapes[5], x: 3, y: 3 };
+drawNext();
+draw();
+requestAnimationFrame(tick);

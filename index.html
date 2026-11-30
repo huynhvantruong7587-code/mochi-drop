@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f9eada">
+<title>麻薯落落</title>
+<link rel="stylesheet" href="style.css">
+<script src="game.js" defer></script>
+</head>
+<body>
+<main class="console" aria-label="麻薯落落">
+  <header class="hud">
+    <div class="brand"><img class="mascot" src="cat.webp" alt="" width="100" height="76"><h1>麻薯落落</h1></div>
+    <div class="score stat"><span>分数</span><strong id="score">0</strong></div>
+    <div class="next stat"><span>下一块</span><div id="next" aria-hidden="true"></div></div>
+    <button id="pause" class="key pause" aria-label="暂停" title="暂停" disabled><span aria-hidden="true">Ⅱ</span></button>
+  </header>
+  <section class="well" aria-label="游戏棋盘">
+    <div class="board" id="board" aria-hidden="true"></div>
+    <div id="overlay" class="overlay">
+      <div class="card">
+        <h2 id="heading">准备好了吗？</h2>
+        <p id="detail">把麻薯排满一行，就能消掉一行。</p>
+        <button class="key primary" id="start">开始游戏</button>
+        <button class="again" id="again" hidden>重新开始</button>
+      </div>
+    </div>
+    <div class="bonus" id="bonus" aria-hidden="true"></div>
+  </section>
+  <footer class="controls" aria-label="游戏按键">
+    <div class="control-row">
+      <button class="key lilac" data-move="left" aria-label="左移" disabled><b aria-hidden="true">←</b><small>左移</small></button>
+      <button class="key lilac" data-move="right" aria-label="右移" disabled><b aria-hidden="true">→</b><small>右移</small></button>
+      <button class="key honey" data-move="rotate" aria-label="旋转" disabled><b aria-hidden="true">↻</b><small>旋转</small></button>
+      <button class="key mint" data-move="down" aria-label="软降" disabled><b aria-hidden="true">↓</b><small>软降</small></button>
+    </div>
+    <button class="key drop" data-move="drop" aria-label="一键落底" disabled><i class="chevrons" aria-hidden="true"></i><span>一键落底</span></button>
+  </footer>
+</main>
+</body>
+</html>
