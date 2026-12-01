@@ -2,6 +2,7 @@
 
 const width = 9;
 const height = 16;
+const fallInterval = 865;
 const lockDelay = 360;
 const lineRow = 6;
 const restTop = 11;
@@ -9,7 +10,7 @@ const sinkDuration = 220;
 const riseDuration = 200;
 const shapes = [
   { color: "vanilla", matrix: ["110", "100", "000"] },
-  { color: "berry", matrix: ["010", "111", "010"] },
+  { color: "berry", matrix: ["100", "111", "000"] },
   { color: "peach", matrix: ["001", "111", "000"] },
   { color: "mint-tile", matrix: ["110", "011", "000"] },
   { color: "honey-tile", matrix: ["11", "11"] },
@@ -63,7 +64,6 @@ let active = null;
 let next = shapes[0];
 let bag = [];
 let score = 0;
-let lines = 0;
 let combo = 0;
 let best = 0;
 let falling = 0;
@@ -113,10 +113,6 @@ function announce(text) {
   void bonus.offsetWidth;
   bonus.classList.add("pop");
   mascot.classList.add("celebrate");
-}
-
-function fallInterval() {
-  return Math.max(300, 865 - Math.floor(lines / 5) * 90);
 }
 
 function draw() {
@@ -241,8 +237,10 @@ function returnSubmergedRows(clearedCount) {
 }
 
 function clearHeld() {
-  held.clear();
-  for (const button of moveButtons) button.classList.remove("pressed");
+  for (const [id, { button }] of held) {
+    release(id);
+    if (button?.hasPointerCapture(id)) button.releasePointerCapture(id);
+  }
 }
 
 function setMode(value) {
@@ -255,7 +253,11 @@ function setMode(value) {
   pause.firstElementChild.textContent = value === "paused" ? "▶" : "Ⅱ";
   for (const button of moveButtons) button.disabled = !playing;
   clearHeld();
-  if (playing) return;
+  if (playing) {
+    lastFrame = performance.now();
+    document.activeElement?.blur();
+    return;
+  }
 
   const messages = {
     ready: ["准备好了吗？", "堆到粉线会整堆下沉。之后每消一行，底下的麻薯就会上来一行。", "开始游戏"],
@@ -275,7 +277,7 @@ function newGame() {
   submergedRows = [];
   bag = [];
   next = takeShape();
-  score = lines = combo = 0;
+  score = combo = 0;
   clearing = [];
   clearTime = 0;
   sinking = false;
@@ -353,7 +355,6 @@ function finishClear() {
   clearing = [];
   combo++;
   score += 100 * count * count + (combo - 1) * 50;
-  lines += count;
   drawScore();
   announce(combo > 1 ? `${combo} 连消！` : `消除 ${count} 行`);
   if (!returnSubmergedRows(count)) continueAfterPlacement();
@@ -399,17 +400,28 @@ function release(id) {
 
 for (const button of moveButtons) {
   const action = button.dataset.move;
-  button.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    button.setPointerCapture(event.pointerId);
-    press(event.pointerId, action, button);
-  });
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    button.addEventListener(type, event => release(event.pointerId));
+  if (!repeatable.has(action)) {
+    button.addEventListener("click", () => act(action));
+    continue;
   }
+  button.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || mode !== "playing") return;
+    event.preventDefault();
+    press(event.pointerId, action, button);
+    try {
+      button.setPointerCapture(event.pointerId);
+    } catch (error) {
+      // The touch may already be gone when the browser returns from the background.
+      if (error.name !== "NotFoundError") throw error;
+      release(event.pointerId);
+    }
+  });
+  button.addEventListener("lostpointercapture", event => release(event.pointerId));
   button.addEventListener("click", event => { if (event.detail === 0) act(action); });
   button.addEventListener("contextmenu", event => event.preventDefault());
+}
+for (const type of ["pointerup", "pointercancel"]) {
+  window.addEventListener(type, event => release(event.pointerId));
 }
 
 const bindings = { ArrowLeft: "left", ArrowRight: "right", ArrowDown: "down", ArrowUp: "rotate", Space: "drop" };
@@ -425,9 +437,17 @@ document.addEventListener("keydown", event => {
 });
 document.addEventListener("keyup", event => release(event.code));
 window.addEventListener("blur", clearHeld);
+window.addEventListener("pageshow", clearHeld);
+window.addEventListener("pagehide", suspendInput);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && mode === "playing") setMode("paused");
+  if (document.hidden) suspendInput();
+  else clearHeld();
 });
+
+function suspendInput() {
+  if (mode === "playing") setMode("paused");
+  else clearHeld();
+}
 start.addEventListener("click", () => {
   if (mode === "paused") togglePause();
   else newGame();
@@ -436,7 +456,7 @@ again.addEventListener("click", newGame);
 pause.addEventListener("click", togglePause);
 
 function tick(now) {
-  const elapsed = Math.min(now - lastFrame, 40);
+  const elapsed = Math.max(0, Math.min(now - lastFrame, 40));
   lastFrame = now;
   if (mode === "playing") {
     if (clearing.length) {
@@ -461,7 +481,7 @@ function tick(now) {
       }
       if (active && !clearing.length && !sinking) {
         falling += elapsed;
-        if (falling >= fallInterval()) {
+        if (falling >= fallInterval) {
           falling = 0;
           stepDown();
         }
