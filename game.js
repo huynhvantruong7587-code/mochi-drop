@@ -3,6 +3,10 @@
 const width = 9;
 const height = 16;
 const lockDelay = 360;
+const lineRow = 6;
+const restTop = 11;
+const riseInterval = 3000;
+const sinkDuration = 220;
 const shapes = [
   { color: "vanilla", matrix: ["110", "100", "000"] },
   { color: "berry", matrix: ["010", "111", "010"] },
@@ -47,6 +51,10 @@ function rotated(matrix) {
 
 const cells = createCells(board, width * height);
 const nextCells = createCells(preview, 15);
+const ceilingMark = document.createElement("div");
+ceilingMark.className = "danger-line";
+ceilingMark.setAttribute("aria-hidden", "true");
+board.append(ceilingMark);
 const held = new Map();
 let grid = Array.from({ length: height }, emptyRow);
 let mode = "ready";
@@ -62,6 +70,12 @@ let grounded = 0;
 let resets = 0;
 let clearing = [];
 let clearTime = 0;
+let sinking = false;
+let sinkDrop = 0;
+let sinkTime = 0;
+let riseTime = 0;
+let showRise = false;
+let recovering = false;
 let lastFrame = performance.now();
 
 try { best = Number(localStorage.getItem("mochi-best")) || 0; } catch {}
@@ -80,18 +94,47 @@ function drawNext() {
   }
 }
 
+function highestOccupiedRow() {
+  for (let y = 0; y < height; y++) {
+    if (grid[y].some(Boolean)) return y;
+  }
+  return null;
+}
+
+function stackTooHigh() {
+  const top = highestOccupiedRow();
+  return top !== null && top <= lineRow;
+}
+
+function announce(text) {
+  bonus.textContent = text;
+  bonus.classList.remove("pop");
+  mascot.classList.remove("celebrate");
+  void bonus.offsetWidth;
+  bonus.classList.add("pop");
+  mascot.classList.add("celebrate");
+}
+
+function fallInterval() {
+  return Math.max(300, 865 - Math.floor(lines / 5) * 90);
+}
+
 function draw() {
   grid.forEach((row, y) => row.forEach((color, x) => {
-    cells[y * width + x].className = color
-      ? `cell tile ${color}${clearing.includes(y) ? " clearing" : ""}`
-      : "cell";
+    const clearClass = clearing.includes(y) ? " clearing" : "";
+    let effect = "";
+    if (sinking && color) effect = y + sinkDrop >= height ? " leaving" : " dip";
+    else if (showRise && color) effect = " rising";
+    cells[y * width + x].className = color ? `cell tile ${color}${clearClass}${effect}` : "cell";
   }));
   if (!active) return;
-  const dropY = landingY();
   const points = occupied(active.matrix);
-  if (dropY !== active.y) {
-    for (const { x, y } of points) {
-      if (dropY + y >= 0) cells[(dropY + y) * width + active.x + x].className = "cell ghost";
+  if (!sinking) {
+    const dropY = landingY();
+    if (dropY !== active.y) {
+      for (const { x, y } of points) {
+        if (dropY + y >= 0) cells[(dropY + y) * width + active.x + x].className = "cell ghost";
+      }
     }
   }
   for (const { x, y } of points) {
@@ -140,9 +183,92 @@ function spawn() {
   drawNext();
   if (!fits(active.matrix, active.x, active.y)) {
     active = null;
-    setMode("over");
+    if (!recovering && highestOccupiedRow() !== null) {
+      recovering = true;
+      beginSink();
+      recovering = false;
+      return;
+    }
   }
   draw();
+}
+
+function shiftStackUp() {
+  const shifted = Array.from({ length: height }, emptyRow);
+  for (let y = 1; y < height; y++) shifted[y - 1] = grid[y].slice();
+  grid = shifted;
+}
+
+function shiftStackDown(drop) {
+  if (drop <= 0) return;
+  const shifted = Array.from({ length: height }, emptyRow);
+  for (let y = 0; y < height; y++) {
+    const dest = y + drop;
+    if (dest < height) shifted[dest] = grid[y].slice();
+  }
+  grid = shifted;
+}
+
+function planSink() {
+  const top = highestOccupiedRow();
+  if (top === null) return null;
+  let drop = Math.max(1, restTop - top);
+  if (top + drop <= lineRow) drop = lineRow - top + 1;
+  return drop;
+}
+
+function beginSink() {
+  if (sinking) return;
+  const drop = planSink();
+  if (drop === null) {
+    if (!active) spawn();
+    return;
+  }
+  sinkDrop = drop;
+  sinking = true;
+  sinkTime = sinkDuration;
+  board.style.setProperty("--sink-rows", String(drop));
+  draw();
+}
+
+function finishSink() {
+  shiftStackDown(sinkDrop);
+  sinking = false;
+  sinkDrop = 0;
+  riseTime = 0;
+  board.style.removeProperty("--sink-rows");
+  announce("沉下去啦");
+  if (active && !fits(active.matrix, active.x, active.y)) active = null;
+  if (active) draw();
+  else spawn();
+}
+
+function riseStack() {
+  const top = highestOccupiedRow();
+  if (top === null) return;
+  if (top <= lineRow) {
+    beginSink();
+    return;
+  }
+  const snapshot = grid.map(row => row.slice());
+  shiftStackUp();
+  if (active && !fits(active.matrix, active.x, active.y)) {
+    if (fits(active.matrix, active.x, active.y - 1)) {
+      active.y -= 1;
+      grounded = 0;
+    } else {
+      grid = snapshot;
+      beginSink();
+      return;
+    }
+  }
+  if (stackTooHigh()) {
+    beginSink();
+    return;
+  }
+  showRise = true;
+  draw();
+  showRise = false;
 }
 
 function clearHeld() {
@@ -163,7 +289,7 @@ function setMode(value) {
   if (playing) return;
 
   const messages = {
-    ready: ["准备好了吗？", "把麻薯排满一行，就能消掉一行。", "开始游戏"],
+    ready: ["准备好了吗？", "排满一行就能消掉。堆到粉线会整堆往下沉，底下还会慢慢拱上来。", "开始游戏"],
     paused: ["歇一小会儿", "回来继续排你的麻薯。", "继续游戏"],
     over: ["这局结束啦", `得分 ${score} · 最高 ${best}`, "再玩一局"],
   };
@@ -182,6 +308,12 @@ function newGame() {
   score = lines = combo = 0;
   clearing = [];
   clearTime = 0;
+  sinking = false;
+  sinkDrop = 0;
+  sinkTime = 0;
+  riseTime = 0;
+  showRise = false;
+  board.style.removeProperty("--sink-rows");
   bonus.classList.remove("pop");
   bonus.textContent = "";
   drawScore();
@@ -219,24 +351,29 @@ function stepDown(manual = false) {
   return true;
 }
 
+function continueAfterPlacement() {
+  if (stackTooHigh()) beginSink();
+  else spawn();
+}
+
 function lock() {
   const points = occupied(active.matrix);
   if (points.some(({ y }) => active.y + y < 0)) {
     active = null;
-    setMode("over");
-    draw();
+    if (stackTooHigh()) beginSink();
+    else spawn();
     return;
   }
   for (const { x, y } of points) grid[active.y + y][active.x + x] = active.color;
   active = null;
   clearing = grid.flatMap((row, index) => row.every(Boolean) ? [index] : []);
-  if (!clearing.length) {
-    combo = 0;
-    spawn();
+  if (clearing.length) {
+    clearTime = 145;
+    draw();
     return;
   }
-  clearTime = 145;
-  draw();
+  combo = 0;
+  continueAfterPlacement();
 }
 
 function finishClear() {
@@ -248,13 +385,8 @@ function finishClear() {
   score += 100 * count * count + (combo - 1) * 50;
   lines += count;
   drawScore();
-  bonus.textContent = combo > 1 ? `${combo} 连消！` : `消除 ${count} 行`;
-  bonus.classList.remove("pop");
-  mascot.classList.remove("celebrate");
-  void bonus.offsetWidth;
-  bonus.classList.add("pop");
-  mascot.classList.add("celebrate");
-  spawn();
+  announce(combo > 1 ? `${combo} 连消！` : `消除 ${count} 行`);
+  continueAfterPlacement();
 }
 
 function act(action) {
@@ -340,24 +472,38 @@ function tick(now) {
     if (clearing.length) {
       clearTime -= elapsed;
       if (clearTime <= 0) finishClear();
+    } else if (sinking) {
+      sinkTime -= elapsed;
+      if (sinkTime <= 0) finishSink();
     } else if (active) {
       const horizontal = [...held.values()].findLast(entry => entry.action === "left" || entry.action === "right");
       for (const entry of held.values()) {
+        if (!active || clearing.length || sinking) break;
         if (!repeatable.has(entry.action) || (entry.action !== "down" && entry !== horizontal) || now < entry.nextAt) continue;
         act(entry.action);
         entry.nextAt = now + (entry.action === "down" ? 42 : 54);
       }
-      falling += elapsed;
-      const interval = Math.max(120, 865 - Math.floor(lines / 5) * 90);
-      if (falling >= interval) {
-        falling = 0;
-        stepDown();
+      if (active && !clearing.length && !sinking) {
+        falling += elapsed;
+        if (falling >= fallInterval()) {
+          falling = 0;
+          stepDown();
+        }
       }
-      if (!fits(active.matrix, active.x, active.y + 1)) {
-        grounded += elapsed;
-        if (grounded >= lockDelay) lock();
-      } else {
-        grounded = 0;
+      if (active && !clearing.length && !sinking) {
+        if (!fits(active.matrix, active.x, active.y + 1)) {
+          grounded += elapsed;
+          if (grounded >= lockDelay) lock();
+        } else {
+          grounded = 0;
+        }
+      }
+      if (active && !clearing.length && !sinking) {
+        riseTime += elapsed;
+        if (riseTime >= riseInterval) {
+          riseTime = 0;
+          riseStack();
+        }
       }
     }
   }
