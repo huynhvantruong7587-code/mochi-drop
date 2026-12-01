@@ -5,8 +5,8 @@ const height = 16;
 const lockDelay = 360;
 const lineRow = 6;
 const restTop = 11;
-const riseInterval = 3000;
 const sinkDuration = 220;
+const riseDuration = 200;
 const shapes = [
   { color: "vanilla", matrix: ["110", "100", "000"] },
   { color: "berry", matrix: ["010", "111", "010"] },
@@ -57,6 +57,7 @@ ceilingMark.setAttribute("aria-hidden", "true");
 board.append(ceilingMark);
 const held = new Map();
 let grid = Array.from({ length: height }, emptyRow);
+let submergedRows = [];
 let mode = "ready";
 let active = null;
 let next = shapes[0];
@@ -74,7 +75,6 @@ let sinking = false;
 let sinkDrop = 0;
 let sinkTime = 0;
 let riseTime = 0;
-let showRise = false;
 let recovering = false;
 let lastFrame = performance.now();
 
@@ -124,7 +124,7 @@ function draw() {
     const clearClass = clearing.includes(y) ? " clearing" : "";
     let effect = "";
     if (sinking && color) effect = y + sinkDrop >= height ? " leaving" : " dip";
-    else if (showRise && color) effect = " rising";
+    else if (riseTime > 0 && color) effect = " rising";
     cells[y * width + x].className = color ? `cell tile ${color}${clearClass}${effect}` : "cell";
   }));
   if (!active) return;
@@ -193,22 +193,6 @@ function spawn() {
   draw();
 }
 
-function shiftStackUp() {
-  const shifted = Array.from({ length: height }, emptyRow);
-  for (let y = 1; y < height; y++) shifted[y - 1] = grid[y].slice();
-  grid = shifted;
-}
-
-function shiftStackDown(drop) {
-  if (drop <= 0) return;
-  const shifted = Array.from({ length: height }, emptyRow);
-  for (let y = 0; y < height; y++) {
-    const dest = y + drop;
-    if (dest < height) shifted[dest] = grid[y].slice();
-  }
-  grid = shifted;
-}
-
 function planSink() {
   const top = highestOccupiedRow();
   if (top === null) return null;
@@ -232,10 +216,11 @@ function beginSink() {
 }
 
 function finishSink() {
-  shiftStackDown(sinkDrop);
+  // Store the rows deepest first, with the next row to return at the end.
+  submergedRows.push(...grid.splice(height - sinkDrop).reverse());
+  grid.unshift(...Array.from({ length: sinkDrop }, emptyRow));
   sinking = false;
   sinkDrop = 0;
-  riseTime = 0;
   board.style.removeProperty("--sink-rows");
   announce("沉下去啦");
   if (active && !fits(active.matrix, active.x, active.y)) active = null;
@@ -243,32 +228,16 @@ function finishSink() {
   else spawn();
 }
 
-function riseStack() {
-  const top = highestOccupiedRow();
-  if (top === null) return;
-  if (top <= lineRow) {
-    beginSink();
-    return;
-  }
-  const snapshot = grid.map(row => row.slice());
-  shiftStackUp();
-  if (active && !fits(active.matrix, active.x, active.y)) {
-    if (fits(active.matrix, active.x, active.y - 1)) {
-      active.y -= 1;
-      grounded = 0;
-    } else {
-      grid = snapshot;
-      beginSink();
-      return;
-    }
-  }
-  if (stackTooHigh()) {
-    beginSink();
-    return;
-  }
-  showRise = true;
+function returnSubmergedRows(clearedCount) {
+  const count = Math.min(clearedCount, submergedRows.length);
+  if (count === 0) return false;
+  // Line clears already added at least this many empty rows at the top.
+  grid.splice(0, count);
+  grid.push(...submergedRows.splice(-count).reverse());
+  board.style.setProperty("--rise-rows", String(count));
+  riseTime = riseDuration;
   draw();
-  showRise = false;
+  return true;
 }
 
 function clearHeld() {
@@ -289,7 +258,7 @@ function setMode(value) {
   if (playing) return;
 
   const messages = {
-    ready: ["准备好了吗？", "排满一行就能消掉。堆到粉线会整堆往下沉，底下还会慢慢拱上来。", "开始游戏"],
+    ready: ["准备好了吗？", "堆到粉线会整堆下沉。之后每消一行，底下的麻薯就会上来一行。", "开始游戏"],
     paused: ["歇一小会儿", "回来继续排你的麻薯。", "继续游戏"],
     over: ["这局结束啦", `得分 ${score} · 最高 ${best}`, "再玩一局"],
   };
@@ -303,6 +272,7 @@ function setMode(value) {
 
 function newGame() {
   grid = Array.from({ length: height }, emptyRow);
+  submergedRows = [];
   bag = [];
   next = takeShape();
   score = lines = combo = 0;
@@ -312,8 +282,8 @@ function newGame() {
   sinkDrop = 0;
   sinkTime = 0;
   riseTime = 0;
-  showRise = false;
   board.style.removeProperty("--sink-rows");
+  board.style.removeProperty("--rise-rows");
   bonus.classList.remove("pop");
   bonus.textContent = "";
   drawScore();
@@ -386,7 +356,7 @@ function finishClear() {
   lines += count;
   drawScore();
   announce(combo > 1 ? `${combo} 连消！` : `消除 ${count} 行`);
-  continueAfterPlacement();
+  if (!returnSubmergedRows(count)) continueAfterPlacement();
 }
 
 function act(action) {
@@ -475,6 +445,12 @@ function tick(now) {
     } else if (sinking) {
       sinkTime -= elapsed;
       if (sinkTime <= 0) finishSink();
+    } else if (riseTime > 0) {
+      riseTime -= elapsed;
+      if (riseTime <= 0) {
+        board.style.removeProperty("--rise-rows");
+        continueAfterPlacement();
+      }
     } else if (active) {
       const horizontal = [...held.values()].findLast(entry => entry.action === "left" || entry.action === "right");
       for (const entry of held.values()) {
@@ -496,13 +472,6 @@ function tick(now) {
           if (grounded >= lockDelay) lock();
         } else {
           grounded = 0;
-        }
-      }
-      if (active && !clearing.length && !sinking) {
-        riseTime += elapsed;
-        if (riseTime >= riseInterval) {
-          riseTime = 0;
-          riseStack();
         }
       }
     }
