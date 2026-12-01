@@ -25,9 +25,136 @@ const overlay = byId("overlay");
 const start = byId("start");
 const again = byId("again");
 const pause = byId("pause");
+const soundToggle = byId("sound");
 const bonus = byId("bonus");
 const mascot = document.querySelector(".mascot");
 const moveButtons = [...document.querySelectorAll("[data-move]")];
+
+const sound = (() => {
+  const musicNotes = [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880, 698.46, 523.25, 659.25, 784, 1046.5, 880, 698.46, 659.25, 587.33];
+  let ctx = null;
+  let sfxGain = null;
+  let musicGain = null;
+  let muted = false;
+  let musicTimer = 0;
+  let musicStep = 0;
+  let musicOn = false;
+
+  try { muted = localStorage.getItem("mochi-muted") === "1"; } catch {}
+
+  function ensure() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!ctx) {
+      ctx = new AudioCtx();
+      const master = ctx.createGain();
+      master.gain.value = 1;
+      master.connect(ctx.destination);
+      sfxGain = ctx.createGain();
+      sfxGain.gain.value = 0.32;
+      sfxGain.connect(master);
+      musicGain = ctx.createGain();
+      musicGain.gain.value = 0.055;
+      musicGain.connect(master);
+    }
+    if (ctx.state === "suspended") ctx.resume();
+    return ctx;
+  }
+
+  function beep(freq, duration, type, volume, when = 0, bend = 0) {
+    if (muted || !ensure()) return;
+    const startAt = ctx.currentTime + when;
+    const oscillator = ctx.createOscillator();
+    const envelope = ctx.createGain();
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(freq, startAt);
+    if (bend) oscillator.frequency.linearRampToValueAtTime(Math.max(40, freq + bend), startAt + duration);
+    envelope.gain.setValueAtTime(0.0001, startAt);
+    envelope.gain.exponentialRampToValueAtTime(volume, startAt + 0.012);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+    oscillator.connect(envelope);
+    envelope.connect(sfxGain);
+    oscillator.start(startAt);
+    oscillator.stop(startAt + duration + 0.03);
+  }
+
+  function syncToggle() {
+    soundToggle.setAttribute("aria-pressed", muted ? "true" : "false");
+    soundToggle.setAttribute("aria-label", muted ? "开启声音" : "静音");
+    soundToggle.title = muted ? "开启声音" : "静音";
+    soundToggle.firstElementChild.textContent = muted ? "✕" : "♪";
+  }
+
+  function setMuted(value) {
+    muted = value;
+    try { localStorage.setItem("mochi-muted", muted ? "1" : "0"); } catch {}
+    syncToggle();
+    if (muted) stopMusic();
+    else syncMusic();
+  }
+
+  function move() { beep(620, 0.05, "triangle", 0.18); }
+  function rotate() { beep(760, 0.06, "triangle", 0.16); beep(980, 0.07, "sine", 0.12, 0.03); }
+  function soft() { beep(420, 0.04, "square", 0.08); }
+  function drop() { beep(280, 0.09, "triangle", 0.2, 0, -90); beep(180, 0.12, "sine", 0.14, 0.02, -40); }
+  function lock() { beep(240, 0.05, "triangle", 0.1); }
+  function clear(count = 1) {
+    const base = [523.25, 659.25, 783.99, 1046.5];
+    for (let index = 0; index < Math.min(count + 1, base.length); index++) {
+      beep(base[index], 0.14, "sine", 0.2, index * 0.05);
+    }
+  }
+  function sink() { beep(360, 0.22, "sine", 0.16, 0, -160); beep(220, 0.24, "triangle", 0.1, 0.04, -80); }
+  function rise() { beep(440, 0.12, "sine", 0.12, 0, 120); beep(660, 0.14, "triangle", 0.1, 0.05); }
+  function ui() { beep(700, 0.05, "sine", 0.12); }
+  function startCue() { beep(523.25, 0.08, "sine", 0.14); beep(659.25, 0.1, "sine", 0.14, 0.07); beep(783.99, 0.14, "triangle", 0.16, 0.14); }
+
+  function playMusicStep() {
+    if (!musicOn || muted || !ensure()) return;
+    const note = musicNotes[musicStep % musicNotes.length];
+    const startAt = ctx.currentTime;
+    const oscillator = ctx.createOscillator();
+    const envelope = ctx.createGain();
+    oscillator.type = musicStep % 4 === 0 ? "triangle" : "sine";
+    oscillator.frequency.setValueAtTime(note, startAt);
+    envelope.gain.setValueAtTime(0.0001, startAt);
+    envelope.gain.exponentialRampToValueAtTime(0.9, startAt + 0.03);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.55);
+    oscillator.connect(envelope);
+    envelope.connect(musicGain);
+    oscillator.start(startAt);
+    oscillator.stop(startAt + 0.6);
+    musicStep++;
+  }
+
+  function startMusic() {
+    ensure();
+    if (muted || !ctx || musicOn) return;
+    musicOn = true;
+    musicTimer = 0;
+  }
+
+  function stopMusic() {
+    musicOn = false;
+    musicTimer = 0;
+  }
+
+  function tickMusic(elapsed) {
+    if (!musicOn || muted) return;
+    musicTimer += elapsed;
+    if (musicTimer >= 480) {
+      musicTimer -= 480;
+      playMusicStep();
+    }
+  }
+
+  syncToggle();
+  return {
+    ensure, setMuted, isMuted: () => muted, syncToggle,
+    move, rotate, soft, drop, lock, clear, sink, rise, ui, startCue,
+    startMusic, stopMusic, tickMusic,
+  };
+})();
 
 function createCells(container, count) {
   return Array.from({ length: count }, () => {
@@ -113,6 +240,11 @@ function announce(text) {
   void bonus.offsetWidth;
   bonus.classList.add("pop");
   mascot.classList.add("celebrate");
+}
+
+function syncMusic() {
+  if (mode === "playing" && !sound.isMuted()) sound.startMusic();
+  else sound.stopMusic();
 }
 
 function draw() {
@@ -208,6 +340,7 @@ function beginSink() {
   sinking = true;
   sinkTime = sinkDuration;
   board.style.setProperty("--sink-rows", String(drop));
+  sound.sink();
   draw();
 }
 
@@ -232,6 +365,7 @@ function returnSubmergedRows(clearedCount) {
   grid.push(...submergedRows.splice(-count).reverse());
   board.style.setProperty("--rise-rows", String(count));
   riseTime = riseDuration;
+  sound.rise();
   draw();
   return true;
 }
@@ -253,6 +387,7 @@ function setMode(value) {
   pause.firstElementChild.textContent = value === "paused" ? "▶" : "Ⅱ";
   for (const button of moveButtons) button.disabled = !playing;
   clearHeld();
+  syncMusic();
   if (playing) {
     lastFrame = performance.now();
     document.activeElement?.blur();
@@ -289,6 +424,8 @@ function newGame() {
   bonus.classList.remove("pop");
   bonus.textContent = "";
   drawScore();
+  sound.ensure();
+  sound.startCue();
   setMode("playing");
   spawn();
 }
@@ -341,10 +478,12 @@ function lock() {
   clearing = grid.flatMap((row, index) => row.every(Boolean) ? [index] : []);
   if (clearing.length) {
     clearTime = 145;
+    sound.clear(clearing.length);
     draw();
     return;
   }
   combo = 0;
+  sound.lock();
   continueAfterPlacement();
 }
 
@@ -360,23 +499,27 @@ function finishClear() {
   if (!returnSubmergedRows(count)) continueAfterPlacement();
 }
 
-function act(action) {
+function act(action, { soft = false } = {}) {
   if (mode !== "playing" || !active) return;
   const { matrix, x, y } = active;
   if (action === "left" || action === "right") {
-    adjust(matrix, x + (action === "left" ? -1 : 1), y);
+    if (adjust(matrix, x + (action === "left" ? -1 : 1), y) && !soft) sound.move();
   } else if (action === "rotate") {
     const turned = rotated(matrix);
     for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [-2, 0], [2, 0], [0, -1], [-1, -1], [1, -1], [0, -2]]) {
-      if (adjust(turned, x + dx, y + dy)) break;
+      if (adjust(turned, x + dx, y + dy)) {
+        if (!soft) sound.rotate();
+        break;
+      }
     }
   } else if (action === "down") {
-    stepDown(true);
+    if (stepDown(true) && !soft) sound.soft();
   } else if (action === "drop") {
     const row = landingY();
     score += (row - y) * 2;
     active.y = row;
     drawScore();
+    if (!soft) sound.drop();
     lock();
   }
 }
@@ -427,7 +570,17 @@ for (const type of ["pointerup", "pointercancel"]) {
 const bindings = { ArrowLeft: "left", ArrowRight: "right", ArrowDown: "down", ArrowUp: "rotate", Space: "drop" };
 document.addEventListener("keydown", event => {
   if (event.code === "Escape" || event.code === "KeyP") {
-    if (!event.repeat) togglePause();
+    if (!event.repeat) {
+      sound.ensure();
+      sound.ui();
+      togglePause();
+    }
+    return;
+  }
+  if (event.code === "KeyM" && !event.repeat) {
+    sound.ensure();
+    sound.setMuted(!sound.isMuted());
+    if (!sound.isMuted()) sound.ui();
     return;
   }
   const action = bindings[event.code];
@@ -449,15 +602,31 @@ function suspendInput() {
   else clearHeld();
 }
 start.addEventListener("click", () => {
+  sound.ensure();
+  sound.ui();
   if (mode === "paused") togglePause();
   else newGame();
 });
-again.addEventListener("click", newGame);
-pause.addEventListener("click", togglePause);
+again.addEventListener("click", () => {
+  sound.ensure();
+  sound.ui();
+  newGame();
+});
+pause.addEventListener("click", () => {
+  sound.ensure();
+  sound.ui();
+  togglePause();
+});
+soundToggle.addEventListener("click", () => {
+  sound.ensure();
+  sound.setMuted(!sound.isMuted());
+  if (!sound.isMuted()) sound.ui();
+});
 
 function tick(now) {
   const elapsed = Math.max(0, Math.min(now - lastFrame, 40));
   lastFrame = now;
+  sound.tickMusic(elapsed);
   if (mode === "playing") {
     if (clearing.length) {
       clearTime -= elapsed;
@@ -476,7 +645,7 @@ function tick(now) {
       for (const entry of held.values()) {
         if (!active || clearing.length || sinking) break;
         if (!repeatable.has(entry.action) || (entry.action !== "down" && entry !== horizontal) || now < entry.nextAt) continue;
-        act(entry.action);
+        act(entry.action, { soft: true });
         entry.nextAt = now + (entry.action === "down" ? 42 : 54);
       }
       if (active && !clearing.length && !sinking) {

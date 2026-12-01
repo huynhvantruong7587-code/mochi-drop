@@ -35,6 +35,11 @@ body {
   align-items: end;
   gap: 6px;
 }
+.hud-actions {
+  display: grid;
+  gap: 6px;
+  align-self: center;
+}
 .brand { display: grid; justify-items: center; min-width: 0; }
 .mascot { width: min(100%, 88px); height: clamp(38px, 7.3dvh, 63px); object-fit: contain; transform-origin: 50% 90%; }
 .mascot.celebrate { animation: hop 390ms cubic-bezier(.2,.7,.25,1); }
@@ -124,7 +129,8 @@ h1 { margin: 0; white-space: nowrap; font-weight: 900; letter-spacing: .06em; fo
 .key:active:not(:disabled), .key.pressed { transform: translateY(2px); box-shadow: inset 0 1px 3px #74304c30, 0 1px 0 var(--key-edge, #d98c70); }
 .key:focus-visible, .again:focus-visible { outline: 3px solid #724382; outline-offset: 2px; }
 .key:disabled { cursor: default; }
-.pause { --key-light:#ffe5a1; --key-fill:#f7cb69; --key-edge:#c99648; width: 44px; height: 44px; font-size: 24px; align-self: center; }
+.pause, .sound { --key-light:#ffe5a1; --key-fill:#f7cb69; --key-edge:#c99648; width: 44px; height: 44px; font-size: 22px; }
+.sound[aria-pressed="true"] { --key-light:#efe2d5; --key-fill:#dfc7b4; --key-edge:#b89680; color: #7a5a6a; }
 .control-row .key { height: clamp(46px, 7.7dvh, 62px); display: grid; place-content: center; justify-items: center; touch-action: none; }
 .control-row b { font-size: 28px; line-height: 1; }
 .control-row small { font-size: 10px; line-height: 1.2; }
