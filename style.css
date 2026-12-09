@@ -123,9 +123,8 @@ h1 { margin: 0; white-space: nowrap; font-weight: 900; letter-spacing: .06em; fo
 .ghost::after { content: ""; position: absolute; inset: 2px; border: 1.5px dashed #75557d; border-radius: 24%; background: #7f558815; }
 .clearing::after { animation: clear 145ms ease-out both; }
 .dip.tile::after { animation: dip 220ms ease-in both; }
-.leaving.tile::after { animation: leave 220ms ease-in both; }
 .rising.tile::after { animation: rise-step 200ms ease-out; }
-.controls { width: 100%; display: grid; justify-items: center; gap: var(--space); }
+.controls { width: 100%; display: grid; justify-items: center; gap: var(--space); -webkit-touch-callout: none; }
 .control-row { width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
 .key {
   border: 1px solid var(--key-edge, #d98c70);
@@ -167,8 +166,7 @@ h1 { margin: 0; white-space: nowrap; font-weight: 900; letter-spacing: .06em; fo
 @keyframes rise { 0% { opacity: 0; transform: translateY(7px); } 20%, 68% { opacity: 1; } 100% { opacity: 0; transform: translateY(-5px); } }
 @keyframes hop { 35% { transform: translateY(-5px) rotate(-7deg) scale(1.06); } 70% { transform: scale(1.04,.96); } }
 @keyframes clear { from { filter: brightness(1.28); } to { opacity: .3; } }
-@keyframes dip { to { transform: translateY(calc(var(--sink-rows, 1) * 100%)); } }
-@keyframes leave { to { transform: translateY(calc(var(--sink-rows, 1) * 100%)); opacity: 0; } }
+@keyframes dip { to { transform: translateY(calc(var(--sink-rows, 1) * (100% + 2px))); } }
 @keyframes rise-step { from { transform: translateY(calc(var(--rise-rows, 1) * (100% + 2px))); } to { transform: none; } }
 @media (max-height: 640px) {
   :root { --console-padding: 8px; --mascot-height: 33px; }
@@ -180,6 +178,6 @@ h1 { margin: 0; white-space: nowrap; font-weight: 900; letter-spacing: .06em; fo
   .again { margin-top: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mascot.celebrate, .clearing::after, .dip.tile::after, .leaving.tile::after, .rising.tile::after { animation: none; }
+  .mascot.celebrate, .clearing::after, .dip.tile::after, .rising.tile::after { animation: none; }
   .bonus.pop { animation: rise 720ms both; transform: none; }
 }

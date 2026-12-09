@@ -251,7 +251,7 @@ function draw() {
   grid.forEach((row, y) => row.forEach((color, x) => {
     const clearClass = clearing.includes(y) ? " clearing" : "";
     let effect = "";
-    if (sinking && color) effect = y + sinkDrop >= height ? " leaving" : " dip";
+    if (sinking && color) effect = " dip";
     else if (riseTime > 0 && color) effect = " rising";
     cells[y * width + x].className = color ? `cell tile ${color}${clearClass}${effect}` : "cell";
   }));
@@ -351,7 +351,7 @@ function finishSink() {
   sinking = false;
   sinkDrop = 0;
   board.style.removeProperty("--sink-rows");
-  announce("沉下去啦");
+  announce("整堆下沉 · 底部暂存");
   if (active && !fits(active.matrix, active.x, active.y)) active = null;
   if (active) draw();
   else spawn();
@@ -495,7 +495,8 @@ function finishClear() {
   combo++;
   score += 100 * count * count + (combo - 1) * 50;
   drawScore();
-  announce(combo > 1 ? `${combo} 连消！` : `消除 ${count} 行`);
+  const streak = combo > 1 ? ` · 连续第 ${combo} 次` : "";
+  announce(`消除 ${count} 行${streak}`);
   if (!returnSubmergedRows(count)) continueAfterPlacement();
 }
 
@@ -562,6 +563,8 @@ for (const button of moveButtons) {
   button.addEventListener("lostpointercapture", event => release(event.pointerId));
   button.addEventListener("click", event => { if (event.detail === 0) act(action); });
   button.addEventListener("contextmenu", event => event.preventDefault());
+  // Repeating controls already use pointer events, so suppress the native touch menu.
+  button.addEventListener("touchstart", event => event.preventDefault(), { passive: false });
 }
 for (const type of ["pointerup", "pointercancel"]) {
   window.addEventListener(type, event => release(event.pointerId));
